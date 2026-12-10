@@ -7,7 +7,7 @@ SUPABASE_URL = os.environ["SUPABASE_URL"].rstrip("/")
 SUPABASE_KEY = os.environ["SUPABASE_SECRET_KEY"]
 
 # Dostosuj bazowy URL do swojego endpointu SharpAPI
-API_BASE_URL = os.getenv("SHARPAPI_BASE_URL", "https://api.sharpapi.example/v1")
+API_BASE_URL = os.getenv("SHARPAPI_BASE_URL", "https://api.sharpapi.io/api/v1")
 
 SB_HEADERS = {
     "apikey": SUPABASE_KEY,
