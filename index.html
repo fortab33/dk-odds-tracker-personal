@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>DK Odds Tracker — Panel & Wykresy</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --muted: #94a3b8; --accent: #22c55e; --border: #334155; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 16px; max-width: 1100px; margin-inline: auto; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
+    h1 { font-size: 1.25rem; margin: 0; }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+    button { background: var(--card); color: var(--text); border: 1px solid var(--border); padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; }
+    button.active, button.primary { background: var(--accent); color: #052e16; border-color: var(--accent); }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    label { display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; color: var(--muted); }
+    input, select, textarea { background: #0f172a; color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 0.95rem; }
+    .hidden { display: none; }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; background: #0f172a; border: 1px solid var(--border); }
+    .chart-box { position: relative; height: 340px; width: 100%; }
+    pre { white-space: pre-wrap; background: #0f172a; padding: 12px; border-radius: 8px; border: 1px solid var(--border); font-size: 0.9rem; line-height: 1.45; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>📊 DraftKings Odds Tracker</h1>
+      <span id="statusBadge" class="badge">Łączenie z Supabase...</span>
+    </div>
+    <div class="tabs">
+      <button class="tab-btn active" onclick="showTab('charts', this)">Wykresy</button>
+      <button class="tab-btn" onclick="showTab('ai', this)">Analiza AI</button>
+      <button class="tab-btn" onclick="showTab('alerts', this)">Alerty</button>
+      <button class="tab-btn" onclick="showTab('settings', this)">Ustawienia</button>
+    </div>
+  </header>
+
+  <!-- ZAKŁADKA: WYKRESY -->
+  <section id="tab-charts" class="card">
+    <div class="grid" style="margin-bottom: 14px;">
+      <label>Sport / Liga
+        <select id="sportFilter" onchange="populateEvents()"></select>
+      </label>
+      <label>Mecz (możesz zaznaczyć kilka z Ctrl/Cmd)
+        <select id="eventSelect" multiple size="3" onchange="renderChart()"></select>
+      </label>
+      <label>Rynek
+        <select id="marketFilter" onchange="renderChart()">
+          <option value="h2h">H2H (1X2 / Moneyline)</option>
+          <option value="spreads">Spreads (Handicap)</option>
+          <option value="totals">Totals (Over/Under)</option>
+        </select>
+      </label>
+      <label>Typ kursu
+        <select id="oddsType" onchange="renderChart()">
+          <option value="raw_odds">Raw Odds (DraftKings)</option>
+          <option value="fair_odds">Fair Odds (No-Vig)</option>
+        </select>
+      </label>
+    </div>
+    <div class="chart-box">
+      <canvas id="oddsChart"></canvas>
+    </div>
+  </section>
+
+  <!-- ZAKŁADKA: ANALIZA AI -->
+  <section id="tab-ai" class="card hidden">
+    <p style="color: var(--muted); margin-top: 0;">Analiza ruchu kursów dla meczów wybranych w zakładce <strong>Wykresy</strong>.</p>
+    <div class="grid" style="margin-bottom: 12px;">
+      <label>Opcjonalny klucz Gemini API (zapisywany tylko lokalnie w Twojej przeglądarce)
+        <input id="geminiKey" type="password" placeholder="AIzaSy..." onchange="localStorage.setItem('gemini_key', this.value)" />
+      </label>
+    </div>
+    <button class="primary" onclick="runAiAnalysis()">Uruchom analizę AI wybranych meczów</button>
+    <pre id="aiOutput" style="margin-top: 12px;">Wybierz mecze na wykresie i kliknij przycisk powyżej.</pre>
+  </section>
+
+  <!-- ZAKŁADKA: ALERTY -->
+  <section id="tab-alerts" class="card hidden">
+    <h3 style="margin-top: 0;">Ostatnie alerty</h3>
+    <div id="alertsList">Ładowanie...</div>
+  </section>
+
+  <!-- ZAKŁADKA: USTAWIENIA -->
+  <section id="tab-settings" class="card hidden">
+    <div class="grid">
+      <label>Interwał odpytywania (minuty)
+        <input id="set_interval" type="number" min="5" />
+      </label>
+      <label>Min. liczba bukmacherów
+        <input id="set_min_books" type="number" min="1" />
+      </label>
+      <label>Aktywne sporty (po przecinku)
+        <input id="set_sports" type="text" />
+      </label>
+      <label>Rynki (po przecinku: h2h, spreads, totals)
+        <input id="set_markets" type="text" />
+      </label>
+      <label>Próg zmiany Step (np. 0.10)
+        <input id="set_step" type="number" step="0.01" />
+      </label>
+      <label>Próg zmiany Delta (%)
+        <input id="set_delta" type="number" step="0.1" />
+      </label>
+      <label>Miesięczny limit kredytów API
+        <input id="set_limit" type="number" min="1" />
+      </label>
+      <label>Temat ntfy.sh (powiadomienia Android)
+        <input id="set_ntfy" type="text" placeholder="np. dk-tracker-tajne-123" />
+      </label>
+      <label>Cisza nocna — start (godz. UTC, puste = brak)
+        <input id="set_q_start" type="number" min="0" max="23" />
+      </label>
+      <label>Cisza nocna — koniec (godz. UTC, puste = brak)
+        <input id="set_q_end" type="number" min="0" max="23" />
+      </label>
+    </div>
+    <div style="margin-top: 12px; display: flex; gap: 16px; flex-wrap: wrap;">
+      <label style="flex-direction: row; align-items: center;">
+        <input id="set_novig" type="checkbox" /> Licz kursy No-Vig (Fair Odds)
+      </label>
+      <label style="flex-direction: row; align-items: center;">
+        <input id="set_minmax" type="checkbox" /> Alertuj przy nowym Min/Max dnia
+      </label>
+    </div>
+    <button class="primary" style="margin-top: 14px;" onclick="saveSettings()">Zapisz ustawienia w bazie</button>
+  </section>
+
+  <script>
+    // === WPISZ SWOJE DANE Z SUPABASE (TYLKO URL I KLUCZ PUBLISHABLE / ANON) ===
+    const SUPABASE_URL = "https://TWOJ_PROJEKT.supabase.co";
+    const SUPABASE_KEY = "TWOJ_KLUCZ_PUBLISHABLE";
+
+    const headers = {
+      "apikey": SUPABASE_KEY,
+      "Authorization": `Bearer ${SUPABASE_KEY}`,
+      "Content-Type": "application/json"
+    };
+
+    let allHistory = [];
+    let chartInstance = null;
+
+    document.getElementById("geminiKey").value = localStorage.getItem("gemini_key") || "";
+
+    function showTab(name, btn) {
+      document.querySelectorAll("section").forEach(s => s.classList.add("hidden"));
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      document.getElementById("tab-" + name).classList.remove("hidden");
+      btn.classList.add("active");
+    }
+
+    async function sbFetch(path, options = {}) {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { ...options, headers: { ...headers, ...(options.headers || {}) } });
+      if (!res.ok) throw new Error(await res.text());
+      return res.status === 204 ? null : res.json();
+    }
+
+    async function init() {
+      try {
+        const [settingsArr, usageArr, history, alerts] = await Promise.all([
+          sbFetch("tracker_settings?id=eq.1"),
+          sbFetch("api_usage_log?select=credits_used,billing_month"),
+          sbFetch("odds_history?select=*&order=recorded_at.asc&limit=2000"),
+          sbFetch("alerts_log?select=*&order=created_at.desc&limit=30")
+        ]);
+
+        const s = settingsArr[0];
+        if (s) {
+          document.getElementById("set_interval").value = s.polling_interval_min;
+          document.getElementById("set_min_books").value = s.min_books_count;
+          document.getElementById("set_sports").value = (s.active_sports || []).join(", ");
+          document.getElementById("set_markets").value = (s.important_markets || []).join(", ");
+          document.getElementById("set_step").value = s.step_threshold;
+          document.getElementById("set_delta").value = s.delta_threshold_pct;
+          document.getElementById("set_limit").value = s.monthly_api_limit;
+          document.getElementById("set_ntfy").value = s.ntfy_topic || "";
+          document.getElementById("set_q_start").value = s.quiet_hours_start ?? "";
+          document.getElementById("set_q_end").value = s.quiet_hours_end ?? "";
+          document.getElementById("set_novig").checked = !!s.use_no_vig;
+          document.getElementById("set_minmax").checked = !!s.alert_on_min_max;
+        }
+
+        const month = new Date().toISOString().slice(0, 7);
+        const used = usageArr.filter(u => u.billing_month === month).reduce((a, b) => a + (b.credits_used || 0), 0);
+        document.getElementById("statusBadge").textContent = `API ten miesiąc: ${used} / ${s ? s.monthly_api_limit : "?"}`;
+
+        allHistory = history;
+        populateSports();
+        renderAlerts(alerts);
+      } catch (e) {
+        document.getElementById("statusBadge").textContent = "Błąd połączenia z bazą";
+        console.error(e);
+      }
+    }
+
+    function populateSports() {
+      const sportSel = document.getElementById("sportFilter");
+      const sports = [...new Set(allHistory.map(r => r.sport_key))];
+      sportSel.innerHTML = sports.length
+        ? sports.map(sp => `<option value="${sp}">${sp}</option>`).join("")
+        : `<option value="">Brak danych w historii</option>`;
+      populateEvents();
+    }
+
+    function populateEvents() {
+      const sport = document.getElementById("sportFilter").value;
+      const eventSel = document.getElementById("eventSelect");
+      const map = new Map();
+      allHistory.filter(r => r.sport_key === sport).forEach(r => map.set(r.event_id, r.event_title));
+      eventSel.innerHTML = [...map.entries()].map(([id, title], idx) =>
+        `<option value="${id}" ${idx === 0 ? "selected" : ""}>${title}</option>`
+      ).join("");
+      renderChart();
+    }
+
+    function renderChart() {
+      const selectedEvents = [...document.getElementById("eventSelect").selectedOptions].map(o => o.value);
+      const market = document.getElementById("marketFilter").value;
+      const field = document.getElementById("oddsType").value;
+
+      const filtered = allHistory.filter(r => selectedEvents.includes(r.event_id) && r.market_key === market);
+      const seriesMap = new Map();
+
+      filtered.forEach(r => {
+        const key = `${r.event_title} — ${r.outcome_name}`;
+        if (!seriesMap.has(key)) seriesMap.set(key, []);
+        seriesMap.get(key).push({ x: new Date(r.recorded_at).toLocaleString("pl-PL"), y: Number(r[field] ?? r.raw_odds) });
+      });
+
+      const colors = ["#22c55e", "#38bdf8", "#f59e0b", "#f43f5e", "#a855f7", "#14b8a6"];
+      const datasets = [...seriesMap.entries()].map(([label, pts], i) => ({
+        label,
+        data: pts,
+        borderColor: colors[i % colors.length],
+        tension: 0.2,
+        fill: false
+      }));
+
+      if (chartInstance) chartInstance.destroy();
+      chartInstance = new Chart(document.getElementById("oddsChart"), {
+        type: "line",
+        data: { datasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            x: { type: "category", ticks: { color: "#94a3b8" } },
+            y: { ticks: { color: "#94a3b8" } }
+          },
+          plugins: { legend: { labels: { color: "#f8fafc" } } }
+        }
+      });
+    }
+
+    function renderAlerts(alerts) {
+      const box = document.getElementById("alertsList");
+      if (!alerts.length) { box.textContent = "Brak zarejestrowanych alertów."; return; }
+      box.innerHTML = alerts.map(a =>
+        `<div style="padding:8px 0; border-bottom:1px solid var(--border);">
+          <strong>${a.event_title}</strong> (${a.market_key} / ${a.outcome_name})<br/>
+          <span>${a.message}</span> <small style="color:var(--muted);">— ${new Date(a.created_at).toLocaleString("pl-PL")}</small>
+        </div>`
+      ).join("");
+    }
+
+    async function saveSettings() {
+      const qStart = document.getElementById("set_q_start").value;
+      const qEnd = document.getElementById("set_q_end").value;
+      const payload = {
+        polling_interval_min: Number(document.getElementById("set_interval").value),
+        min_books_count: Number(document.getElementById("set_min_books").value),
+        active_sports: document.getElementById("set_sports").value.split(",").map(s => s.trim()).filter(Boolean),
+        important_markets: document.getElementById("set_markets").value.split(",").map(s => s.trim()).filter(Boolean),
+        step_threshold: Number(document.getElementById("set_step").value),
+        delta_threshold_pct: Number(document.getElementById("set_delta").value),
+        monthly_api_limit: Number(document.getElementById("set_limit").value),
+        ntfy_topic: document.getElementById("set_ntfy").value.trim(),
+        quiet_hours_start: qStart === "" ? null : Number(qStart),
+        quiet_hours_end: qEnd === "" ? null : Number(qEnd),
+        use_no_vig: document.getElementById("set_novig").checked,
+        alert_on_min_max: document.getElementById("set_minmax").checked,
+        updated_at: new Date().toISOString()
+      };
+      await sbFetch("tracker_settings?id=eq.1", { method: "PATCH", body: JSON.stringify(payload) });
+      alert("Ustawienia zapisane!");
+      init();
+    }
+
+    async function runAiAnalysis() {
+      const out = document.getElementById("aiOutput");
+      const selectedEvents = [...document.getElementById("eventSelect").selectedOptions].map(o => o.value);
+      const market = document.getElementById("marketFilter").value;
+      const rows = allHistory.filter(r => selectedEvents.includes(r.event_id) && r.market_key === market);
+
+      if (!rows.length) { out.textContent = "Brak danych dla wybranego meczu i rynku."; return; }
+
+      const summaryData = rows.slice(-80).map(r => `${r.recorded_at} | ${r.event_title} | ${r.outcome_name}: raw=${r.raw_odds}, fair=${r.fair_odds}, books=${r.books_count}`).join("\n");
+      const apiKey = document.getElementById("geminiKey").value.trim();
+
+      if (!apiKey) {
+        out.textContent = "Brak klucza Gemini API — oto gotowy pakiet danych do wklejenia do AI:\n\nPrzeanalizuj poniższą historię ruchu kursów DraftKings (trendy, gwałtowne ruchy linii, rozbieżność raw vs fair):\n\n" + summaryData;
+        return;
+      }
+
+      out.textContent = "Analizowanie danych przez Gemini...";
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: "Jesteś analitykiem rynków bukmacherskich. Przeanalizuj krótko i konkretnie ruch kursów DraftKings (trend otwarcie->teraz, kierunek rynku, zmienność, wpływ marży no-vig):\n\n" + summaryData }] }]
+        })
+      });
+      const data = await res.json();
+      out.textContent = data?.candidates?.[0]?.content?.parts?.[0]?.text || JSON.stringify(data, null, 2);
+    }
+
+    init();
+  </script>
+</body>
+</html>
